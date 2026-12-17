@@ -1414,6 +1414,7 @@ async function play(){
 }
 function stop(){
   if(!playing) return;
+  if(SCRUB&&A.master){SCRUB=false;const g=A.master.gain;g.cancelScheduledValues(ctx.currentTime);g.setValueAtTime(0.75,ctx.currentTime+0.05)}
   playing=false; clearInterval(timer); recStop();
   const t=ctx.currentTime; sampleCut(t);
   for(const p of ALL){const g=A.bus[p].gain;g.cancelScheduledValues(t);g.setTargetAtTime(0,t,0.03)}
@@ -2026,6 +2027,7 @@ function drawHead(){
   if(!playing) return;
   const now=ctx.currentTime; let cur=null;
   while(visQ.length&&visQ[0].t<=now){cur=visQ.shift()}
+  if(cur&&SCRUB){lastWhere=cur.where||null;cur=null}
   if(cur){
     lastWhere=cur.where||null;
     const c=$('head'), r=c.getBoundingClientRect(), d=window.devicePixelRatio||1;
@@ -2064,14 +2066,24 @@ function seekTo(ls){
 function headAt(i,w){ // draw a still playhead while stopped
   const c=$('head'),[x,W,H]=sizeCanvas(c),cw=W/128; x.clearRect(0,0,W,H);
   x.fillStyle=inkA(.14); x.fillRect(Math.floor(i/16)*16*cw,0,16*cw,H); x.fillStyle=inkA(1); x.fillRect(i*cw,0,3,H);
-  $('barNow').textContent=w?SEC_TYPES[w.sec.type].name+' '+(w.k+1)+', bar '+(w.barIn+1)+' of '+w.sec.bars+' (starts here)':'Bar '+(Math.floor(i/16)+1)+' of 8 (starts here)';
+  $('barNow').textContent=w?SEC_TYPES[w.sec.type].name+' '+(w.k+1)+', bar '+(w.barIn+1)+' of '+w.sec.bars+' ('+(playing?'let go to jump here':'starts here')+')':'Bar '+(Math.floor(i/16)+1)+' of 8 ('+(playing?'let go to jump here':'starts here')+')';
 }
+// DAW-style: while dragging only the marker moves (audio ducks), playback jumps once on release, snapped to the beat, with a short fade
+let SCRUB=false;
 { let drag=false, lastI=-1;
   const at=e=>{const r=$('lanes').getBoundingClientRect();return Math.floor(Math.max(0,Math.min(.9999,(e.clientX-r.left)/r.width))*128)};
-  const go=e=>{const i=at(e); if(i===lastI) return; lastI=i; seekTo(i)};
-  $('lanes').addEventListener('pointerdown',e=>{if(e.button)return;drag=true;lastI=-1;try{$('lanes').setPointerCapture(e.pointerId)}catch(x){}go(e);e.preventDefault()});
-  $('lanes').addEventListener('pointermove',e=>{if(drag)go(e)});
-  const end=()=>{drag=false}; $('lanes').addEventListener('pointerup',end); $('lanes').addEventListener('pointercancel',end);
+  const snap=i=>Math.min(124,Math.round(i/4)*4);
+  const mg=()=>A.master&&A.master.gain;
+  const show=i=>{const sp=seekPos(i);headAt(sp.i,sp.pos!=null?locate(sp.pos):null)};
+  $('lanes').addEventListener('pointerdown',e=>{if(e.button)return;drag=true;try{$('lanes').setPointerCapture(e.pointerId)}catch(x){}
+    if(playing&&mg()){SCRUB=true;const t=ctx.currentTime,g=mg();g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(0.0001,t+0.04)}
+    lastI=snap(at(e));show(lastI);e.preventDefault()});
+  $('lanes').addEventListener('pointermove',e=>{if(!drag)return;const i=snap(at(e));if(i!==lastI){lastI=i;show(i)}});
+  const end=e=>{if(!drag)return;drag=false;const i=lastI;
+    if(playing&&mg()){seekTo(i);const t=ctx.currentTime,g=mg();g.cancelScheduledValues(t);g.setValueAtTime(0.0001,t);g.setValueAtTime(0.0001,t+0.03);g.linearRampToValueAtTime(0.75,t+0.12)}
+    else if(!playing) seekTo(i);
+    SCRUB=false};
+  $('lanes').addEventListener('pointerup',end); $('lanes').addEventListener('pointercancel',end);
 }
 function plainFor(n){
   if(/13/.test(n)) return 'tense, leans toward the next chord (dominant 13th)';
