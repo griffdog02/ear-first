@@ -104,6 +104,7 @@ h1{font:400 clamp(44px,6.6vw,96px)/.95 Shrikhand,"Cooper Black",Georgia,serif;ma
 .cv{position:relative}
 .cv canvas{display:block;width:100%;height:clamp(250px,36vh,360px)}
 #head{position:absolute;inset:0;pointer-events:none}
+#lanes{cursor:col-resize;touch-action:none}
 .now{display:flex;flex-wrap:wrap;gap:2px 18px;align-items:baseline;margin-top:14px;font-size:16px}
 #chordNow{font-size:26px;font-weight:800;min-width:3.6em}
 
@@ -1389,7 +1390,7 @@ function scheduleStep(i,t,where){
   visQ.push({i,t:tt,chord:nameT(cd),bar,where});
   stepLog.push({i,t}); if(stepLog.length>48) stepLog.shift();
 }
-let songPos=0, playFrom=0;
+let songPos=0, playFrom=0, startStep=0, lastWhere=null;
 function tick(){
   while(nextTime<ctx.currentTime+0.15){
     const w=state.song.on?locate(songPos):null;
@@ -1406,7 +1407,7 @@ async function play(){
   A.sweep.frequency.cancelScheduledValues(ctx.currentTime); A.sweep.frequency.setValueAtTime(20000,ctx.currentTime);
   applyMix();
   A.fresh=true; if(A.sv) sampleCut(ctx.currentTime);
-  playing=true; step=0; songPos=playFrom||0; playFrom=0; nextTime=ctx.currentTime+0.08; visQ.length=0;
+  playing=true; step=startStep||0; startStep=0; songPos=playFrom||0; playFrom=0; nextTime=ctx.currentTime+0.08; visQ.length=0;
   tick(); timer=setInterval(tick,25);
   $('play').classList.add('on'); $('play').textContent='Stop'; $('mbPlay').textContent='Stop'; $('play').setAttribute('aria-label','Stop');
   requestAnimationFrame(drawHead);
@@ -2026,6 +2027,7 @@ function drawHead(){
   const now=ctx.currentTime; let cur=null;
   while(visQ.length&&visQ[0].t<=now){cur=visQ.shift()}
   if(cur){
+    lastWhere=cur.where||null;
     const c=$('head'), r=c.getBoundingClientRect(), d=window.devicePixelRatio||1;
     if(c.width!==Math.round(r.width*d)) sizeCanvas(c);
     const x=c.getContext('2d'); x.setTransform(d,0,0,d,0,0); x.clearRect(0,0,r.width,r.height);
@@ -2038,6 +2040,38 @@ function drawHead(){
     markEditors(cur);
   }
   requestAnimationFrame(drawHead);
+}
+// ---- scrub: drag or click the timeline to move the playhead (loop step 0-127)
+function seekPos(ls){ // -> {loop step, song pos or null}
+  if(!state.song.on) return {i:ls,pos:null};
+  const m=songMap(); if(!m.total) return {i:ls,pos:null};
+  const k=playing&&lastWhere?lastWhere.k:Math.min(typeof selSec==='number'?selSec:0,m.secs.length-1), x=m.secs[k], bars=x.sec.bars, off=(8-bars%8)%8;
+  const lb=Math.floor(ls/16); let barIn=((lb-off)%8+8)%8; if(barIn>=bars) barIn=lb%bars;
+  const pos=x.start+barIn*16+ls%16; return {i:((off+barIn)%8)*16+ls%16,pos};
+}
+function seekTo(ls){
+  ls=Math.max(0,Math.min(127,ls)); const sp=seekPos(ls);
+  if(playing){
+    const t=ctx.currentTime;
+    if(sp.pos!=null) songPos=sp.pos; else step=sp.i;
+    for(const p of ALL){const g=A.bus[p].gain;g.cancelScheduledValues(t)} applyMix(); if(A.sv) sampleCut(t);
+    A.lastBass=null;A.openHat=null;A.lastLead=null; visQ.length=0; nextTime=t+0.03; tick();
+  } else {
+    if(sp.pos!=null) playFrom=sp.pos; else startStep=sp.i;
+    headAt(sp.i, sp.pos!=null?locate(sp.pos):null);
+  }
+}
+function headAt(i,w){ // draw a still playhead while stopped
+  const c=$('head'),[x,W,H]=sizeCanvas(c),cw=W/128; x.clearRect(0,0,W,H);
+  x.fillStyle=inkA(.14); x.fillRect(Math.floor(i/16)*16*cw,0,16*cw,H); x.fillStyle=inkA(1); x.fillRect(i*cw,0,3,H);
+  $('barNow').textContent=w?SEC_TYPES[w.sec.type].name+' '+(w.k+1)+', bar '+(w.barIn+1)+' of '+w.sec.bars+' (starts here)':'Bar '+(Math.floor(i/16)+1)+' of 8 (starts here)';
+}
+{ let drag=false, lastI=-1;
+  const at=e=>{const r=$('lanes').getBoundingClientRect();return Math.floor(Math.max(0,Math.min(.9999,(e.clientX-r.left)/r.width))*128)};
+  const go=e=>{const i=at(e); if(i===lastI) return; lastI=i; seekTo(i)};
+  $('lanes').addEventListener('pointerdown',e=>{if(e.button)return;drag=true;lastI=-1;try{$('lanes').setPointerCapture(e.pointerId)}catch(x){}go(e);e.preventDefault()});
+  $('lanes').addEventListener('pointermove',e=>{if(drag)go(e)});
+  const end=()=>{drag=false}; $('lanes').addEventListener('pointerup',end); $('lanes').addEventListener('pointercancel',end);
 }
 function plainFor(n){
   if(/13/.test(n)) return 'tense, leans toward the next chord (dominant 13th)';
